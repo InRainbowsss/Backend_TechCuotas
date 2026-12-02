@@ -1,6 +1,7 @@
 package upc.demo.Service.Impl;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import upc.demo.Dto.EstadoCuentaDto;
@@ -68,6 +69,9 @@ public class EstadoCuentaServiceImpl implements EstadoCuentaService {
     @Autowired
     private CalculoFinancieroService calculo;
 
+    @Value("${techcuotas.pagos.max-dias-mora:365}")
+    private long maxDiasMora;
+
     // =========================================================
     // 7.6 GenerarCorte
     // =========================================================
@@ -96,7 +100,22 @@ public class EstadoCuentaServiceImpl implements EstadoCuentaService {
                 fechaPago.minusMonths(1), fechaPago);
 
         if (finDeMes.isEmpty() && cuotas.isEmpty()) {
-            throw new BusinessException("No hay compras ni cuotas por facturar para el corte del " + fechaCorte + ".");
+            TreeSet<LocalDate> pendientes = new TreeSet<>();
+            LocalDate horizonte = LocalDate.now().plusYears(5);
+            for (String f : compraRepository.cortesFinDeMesPendientes(idCliente, horizonte)) {
+                pendientes.add(LocalDate.parse(f));
+            }
+            for (String f : cuotaRepository.vencimientosPendientes(idCliente, horizonte)) {
+                pendientes.add(cortePara(LocalDate.parse(f), cliente));
+            }
+            if (pendientes.isEmpty()) {
+                throw new BusinessException("No hay compras ni cuotas por facturar para el corte del " + fechaCorte
+                        + ". Este cliente no tiene obligaciones pendientes de facturar.");
+            }
+            String sugerencias = pendientes.stream().limit(4).map(LocalDate::toString)
+                    .reduce((a, b) -> a + ", " + b).orElse("");
+            throw new BusinessException("No hay compras ni cuotas por facturar para el corte del " + fechaCorte
+                    + ". Cortes pendientes disponibles para este cliente: " + sugerencias + ".");
         }
 
         List<DetalleEstadoCuentaEntity> lineas = new ArrayList<>();
@@ -270,6 +289,14 @@ public class EstadoCuentaServiceImpl implements EstadoCuentaService {
             throw new BusinessException("El estado de cuenta ya fue pagado.");
         }
         LocalDateTime fecha = fechaPagoReal == null ? LocalDateTime.now() : fechaPagoReal;
+        if (fecha.toLocalDate().isBefore(ec.getFechaCorte())) {
+            throw new BusinessException("La fecha de pago no puede ser anterior a la fecha de corte (" + ec.getFechaCorte() + ").");
+        }
+        long diasDespues = ChronoUnit.DAYS.between(ec.getFechaPago(), fecha.toLocalDate());
+        if (maxDiasMora > 0 && diasDespues > maxDiasMora) {
+            throw new BusinessException("La fecha de pago excede el máximo permitido de " + maxDiasMora
+                    + " días después del vencimiento (" + ec.getFechaPago().plusDays(maxDiasMora) + ").");
+        }
 
         LiquidacionPagoDto dto = new LiquidacionPagoDto();
         dto.setIdEstadoCuenta(idEstadoCuenta);
