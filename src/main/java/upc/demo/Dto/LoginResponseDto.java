@@ -20,5 +20,6 @@ public class LoginResponseDto {
     private String rol;
     private Integer idTienda;
     private String nombreTienda;
+    private String token;
     private List<ClienteTiendaDto> clientes = new ArrayList<>();
 }
