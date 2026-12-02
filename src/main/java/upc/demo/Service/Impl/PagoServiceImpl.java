@@ -3,6 +3,7 @@ package upc.demo.Service.Impl;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import upc.demo.Dto.HistorialPagoView;
@@ -54,6 +55,12 @@ public class PagoServiceImpl implements PagoService {
     @PersistenceContext
     private EntityManager entityManager;
 
+    @Value("${techcuotas.pagos.permitir-fecha-futura:true}")
+    private boolean permitirFechaFutura;
+
+    @Value("${techcuotas.pagos.max-dias-mora:365}")
+    private long maxDiasMora;
+
     // =========================================================
     // 7.7 RegistrarPago: total exacto, sin pagos parciales,
     // distribuido por prelación (mora → compensatorio → capital)
@@ -69,11 +76,16 @@ public class PagoServiceImpl implements PagoService {
         }
 
         LocalDateTime fecha = r.getFechaPagoReal() == null ? LocalDateTime.now() : r.getFechaPagoReal();
-        if (fecha.isAfter(LocalDateTime.now().plusMinutes(5))) {
+        if (!permitirFechaFutura && fecha.isAfter(LocalDateTime.now().plusMinutes(5))) {
             throw new BusinessException("La fecha de pago no puede ser futura.");
         }
         if (fecha.toLocalDate().isBefore(ec.getFechaCorte())) {
             throw new BusinessException("La fecha de pago no puede ser anterior a la fecha de corte (" + ec.getFechaCorte() + ").");
+        }
+        long diasDespues = ChronoUnit.DAYS.between(ec.getFechaPago(), fecha.toLocalDate());
+        if (maxDiasMora > 0 && diasDespues > maxDiasMora) {
+            throw new BusinessException("La fecha de pago excede el máximo permitido de " + maxDiasMora
+                    + " días después del vencimiento (" + ec.getFechaPago().plusDays(maxDiasMora) + ").");
         }
         BigDecimal monto = Validar.positivo(r.getMontoPagado(), "monto pagado").setScale(2, RoundingMode.HALF_UP);
         String medio = r.getMedioPago() == null ? "EFECTIVO" : Validar.catalogo(r.getMedioPago(), "medio de pago", Validar.MEDIOS_PAGO);

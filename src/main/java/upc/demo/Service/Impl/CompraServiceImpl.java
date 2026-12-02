@@ -206,6 +206,9 @@ public class CompraServiceImpl implements CompraService {
             if (item.getCantidad() == null || item.getCantidad().signum() <= 0) {
                 throw new BusinessException("Cantidad inválida para " + p.getNombre() + ".");
             }
+            if (item.getCantidad().stripTrailingZeros().scale() > 0) {
+                throw new BusinessException("La cantidad de " + p.getNombre() + " debe ser un número entero.");
+            }
             BigDecimal cantidad = item.getCantidad().setScale(2, RoundingMode.HALF_UP);
             BigDecimal subtotal = calculo.redondearDinero(cantidad.multiply(p.getPrecioCredito()));
             montoTotal = montoTotal.add(subtotal);

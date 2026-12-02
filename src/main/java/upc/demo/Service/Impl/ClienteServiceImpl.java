@@ -1,6 +1,7 @@
 package upc.demo.Service.Impl;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import upc.demo.Config.PasswordHasher;
@@ -42,6 +43,18 @@ public class ClienteServiceImpl implements ClienteService {
 
     @Autowired
     private CalculoFinancieroService calculo;
+
+    @Value("${techcuotas.bcrp.tea-max-pen:1.15}")
+    private BigDecimal teaMaxPen;
+
+    @Value("${techcuotas.bcrp.tea-max-usd:0.95}")
+    private BigDecimal teaMaxUsd;
+
+    @Value("${techcuotas.bcrp.mora-max-pen:0.20}")
+    private BigDecimal moraMaxPen;
+
+    @Value("${techcuotas.bcrp.mora-max-usd:0.20}")
+    private BigDecimal moraMaxUsd;
 
     @Override
     @Transactional(readOnly = true)
@@ -139,11 +152,44 @@ public class ClienteServiceImpl implements ClienteService {
         c.setCapitalizacionMora(tasaMora.signum() == 0 && dto.getCapitalizacionMora() == null ? null
                 : capitalizacion(c.getTipoTasaMora(), c.getPeriodoTasaMora(), dto.getCapitalizacionMora(), "tasa moratoria"));
 
+        // Validación de topes máximos de tasa BCRP (Circular N.° 0008-2021-BCRP)
+        validarTopesBcrp(c);
+
         // Ciclo de facturación
         c.setDiaCorte(Validar.rango(dto.getDiaCorte(), "día de corte", 1, 28));
         c.setHoraCorte(dto.getHoraCorte() == null ? LocalTime.of(23, 59, 59) : dto.getHoraCorte());
         c.setDiaPago(Validar.rango(dto.getDiaPago(), "día de pago", 1, 28));
         c.setPlazoMaximoMeses(Validar.rango(dto.getPlazoMaximoMeses(), "plazo máximo en meses", 1, 360));
+    }
+
+    /** Valida que la TEA equivalente (compensatoria y moratoria) no supere los topes BCRP configurados. */
+    private void validarTopesBcrp(ClienteCreditoEntity c) {
+        boolean usd = "USD".equalsIgnoreCase(c.getMoneda());
+        BigDecimal topeComp = usd ? teaMaxUsd : teaMaxPen;
+        BigDecimal teaComp = calculo.tasaEfectiva(
+                c.getTipoTasa(), c.getTasaInteres(), c.getPeriodoTasa(), c.getCapitalizacionTasa(),
+                CalculoFinancieroService.DIAS_ANIO);
+        if (teaComp.compareTo(topeComp) > 0) {
+            throw new BusinessException("La tasa compensatoria equivalente ("
+                    + porcentaje(teaComp) + " TEA) supera el tope máximo permitido por el BCRP ("
+                    + porcentaje(topeComp) + " TEA para " + c.getMoneda() + ").");
+        }
+
+        if (c.getTasaMora() != null && c.getTasaMora().signum() > 0) {
+            BigDecimal topeMora = usd ? moraMaxUsd : moraMaxPen;
+            BigDecimal teaMora = calculo.tasaEfectiva(
+                    c.getTipoTasaMora(), c.getTasaMora(), c.getPeriodoTasaMora(), c.getCapitalizacionMora(),
+                    CalculoFinancieroService.DIAS_ANIO);
+            if (teaMora.compareTo(topeMora) > 0) {
+                throw new BusinessException("La tasa moratoria equivalente ("
+                        + porcentaje(teaMora) + " TEA) supera el tope máximo permitido por el BCRP ("
+                        + porcentaje(topeMora) + " TEA para " + c.getMoneda() + ").");
+            }
+        }
+    }
+
+    private static String porcentaje(BigDecimal tasa) {
+        return tasa.multiply(BigDecimal.valueOf(100)).setScale(2, RoundingMode.HALF_UP).toPlainString() + " %";
     }
 
     /** Una tasa NOMINAL exige capitalización (menor o igual que el periodo); una EFECTIVA no la lleva. */

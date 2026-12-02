@@ -3,6 +3,7 @@ package upc.demo.Service.Impl;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import upc.demo.Config.JwtService;
 import upc.demo.Config.PasswordHasher;
 import upc.demo.Dto.ClienteTiendaDto;
 import upc.demo.Dto.LoginRequestDto;
@@ -34,6 +35,9 @@ public class AuthServiceImpl implements AuthService {
 
     @Autowired
     private ClienteCreditoRepository clienteRepository;
+
+    @Autowired
+    private JwtService jwtService;
 
     @Override
     @Transactional(readOnly = true)
@@ -77,6 +81,15 @@ public class AuthServiceImpl implements AuthService {
                 respuesta.getClientes().add(new ClienteTiendaDto(c.getIdCliente(), c.getIdTienda(), nombreTienda));
             }
         }
+        List<Integer> idsClientes = respuesta.getClientes().stream()
+                .map(ClienteTiendaDto::getIdCliente)
+                .toList();
+        respuesta.setToken(jwtService.generarToken(
+                usuario.getIdUsuario(),
+                usuario.getUsername(),
+                rol,
+                respuesta.getIdTienda(),
+                idsClientes));
         return respuesta;
     }
 }
